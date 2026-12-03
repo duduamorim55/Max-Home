@@ -1,0 +1,103 @@
+name: Gerar MAX HOME PKG
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Preparar compilador
+        run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18
+      - name: Compilar aplicativo e gerar PKG
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p sdk app/sce_sys/about app/sce_module dist
+          curl --fail --location --retry 3 -o sdk.tar.gz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+          tar -xzf sdk.tar.gz -C sdk
+          LINK=$(find "$PWD/sdk" -name link.x -print -quit)
+          test -n "$LINK"
+          SDK=$(dirname "$LINK")
+          RIGHT=$(find "$SDK" -name right.sprx -print -quit)
+          test -n "$RIGHT"
+          cp "$RIGHT" app/sce_sys/about/right.sprx
+          for m in libc.prx libSceFios2.prx; do
+            if [ -f "$SDK/bin/data/modules/$m" ]; then cp "$SDK/bin/data/modules/$m" app/sce_module/; fi
+          done
+          cd app
+          cat > main.c <<'END_C'
+          #define SDL_MAIN_HANDLED
+          #include <SDL2/SDL.h>
+          #include <stdio.h>
+          static const unsigned char glyph[26][7]={
+          {14,17,17,31,17,17,17},{30,17,17,30,17,17,30},{14,17,16,16,16,17,14},{30,17,17,17,17,17,30},{31,16,16,30,16,16,31},{31,16,16,30,16,16,16},{14,17,16,23,17,17,15},{17,17,17,31,17,17,17},{14,4,4,4,4,4,14},{7,2,2,2,18,18,12},{17,18,20,24,20,18,17},{16,16,16,16,16,16,31},{17,27,21,21,17,17,17},{17,25,21,19,17,17,17},{14,17,17,17,17,17,14},{30,17,17,30,16,16,16},{14,17,17,17,21,18,13},{30,17,17,30,20,18,17},{15,16,16,14,1,1,30},{31,4,4,4,4,4,4},{17,17,17,17,17,17,14},{17,17,17,17,17,10,4},{17,17,17,21,21,27,17},{17,17,10,4,10,17,17},{17,17,10,4,4,4,4},{31,1,2,4,8,16,31}};
+          static void rect(SDL_Renderer *r,int x,int y,int w,int h,int red,int green,int blue){SDL_Rect a={x,y,w,h};SDL_SetRenderDrawColor(r,red,green,blue,255);SDL_RenderFillRect(r,&a);}
+          static void text(SDL_Renderer*r,const char*s,int x,int y,int z,int red,int green,int blue){for(;*s;s++,x+=6*z){if(*s<'A'||*s>'Z')continue;for(int j=0;j<7;j++)for(int i=0;i<5;i++)if(glyph[*s-'A'][j]&(1<<(4-i)))rect(r,x+i*z,y+j*z,z,z,red,green,blue);}}
+          int main(int argc,char**argv){
+           (void)argc;(void)argv; if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_JOYSTICK)!=0)return 1;
+           SDL_Window*w=SDL_CreateWindow("MAX HOME",0,0,1920,1080,0);if(!w){SDL_Quit();return 2;}
+           SDL_Surface*s=SDL_GetWindowSurface(w);if(!s){SDL_DestroyWindow(w);SDL_Quit();return 3;}
+           SDL_Renderer*r=SDL_CreateSoftwareRenderer(s);if(!r){SDL_DestroyWindow(w);SDL_Quit();return 4;}
+           SDL_Joystick*j=SDL_NumJoysticks()>0?SDL_JoystickOpen(0):NULL;
+           int run=1;while(run){SDL_Event e;while(SDL_PollEvent(&e)){if(e.type==SDL_QUIT||(e.type==SDL_KEYDOWN&&e.key.keysym.sym==SDLK_ESCAPE))run=0;}
+           if(j&&!SDL_JoystickGetAttached(j)){SDL_JoystickClose(j);j=NULL;}if(!j&&SDL_NumJoysticks()>0)j=SDL_JoystickOpen(0);
+           SDL_JoystickUpdate();SDL_SetRenderDrawColor(r,10,17,24,255);SDL_RenderClear(r);
+           rect(r,90,80,1740,10,59,239,154);text(r,"MAX HOME",90,135,13,59,239,154);text(r,"TESTE DE CONTROLE",90,270,6,219,232,240);
+           rect(r,90,380,1740,490,23,37,49);text(r,j?"CONTROLE CONECTADO":"SEM CONTROLE",140,420,6,219,232,240);
+           for(int i=0;i<16;i++){int on=j&&i<SDL_JoystickNumButtons(j)&&SDL_JoystickGetButton(j,i);int x=140+(i%8)*200,y=530+(i/8)*145;rect(r,x,y,165,110,on?59:40,on?239:56,on?154:67);}
+           text(r,"APERTE OS BOTOES PARA TESTAR",90,940,5,160,178,190);SDL_RenderPresent(r);SDL_UpdateWindowSurface(w);SDL_Delay(20);}
+           if(j)SDL_JoystickClose(j);SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();return 0;
+          }
+          END_C
+          cat > icon.py <<'END_PY'
+          import struct,zlib
+          from pathlib import Path
+          w=h=512
+          rows=[]
+          for y in range(h):
+              row=bytearray()
+              for x in range(w):
+                  c=(10,17,24)
+                  if 30<x<482 and 30<y<482: c=(19,32,43)
+                  if 65<x<447 and 65<y<75: c=(59,239,154)
+                  if 120<y<390 and (105<x<160 or 352<x<407 or (160<=x<=256 and abs(y-(120+(x-160)*1.4))<30) or (256<x<=352 and abs(y-(120+(352-x)*1.4))<30)): c=(59,239,154)
+                  row.extend(c)
+              rows.append(b'\0'+row)
+          def chunk(t,b):return struct.pack('!I',len(b))+t+b+struct.pack('!I',zlib.crc32(t+b)&0xffffffff)
+          Path('sce_sys/icon0.png').write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows),9))+chunk(b'IEND',b''))
+          END_PY
+          python3 icon.py
+          clang-18 --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -isysroot "$SDK" -isystem "$SDK/include" -c main.c -o main.o
+          ld.lld-18 -m elf_x86_64 -pie --script "$SDK/link.x" --eh-frame-hdr -L"$SDK/lib" -o main.elf main.o "$SDK/lib/crt1.o" --start-group -lSDL2 -lc -lkernel -lc++ -lSceUserService -lSceVideoOut -lSceAudioOut -lScePad -lSceSysmodule -lSceFreeType --end-group
+          "$SDK/bin/linux/create-fself" -in=main.elf -out=main.oelf --eboot eboot.bin --paid 0x3800000000000011
+          # PkgTool.Core uses legacy .NET dependencies. Isolate them in a build container.
+          cat > package.sh <<'END_SH'
+          set -euo pipefail
+          apt-get update -qq
+          apt-get install -y --no-install-recommends libssl1.1 libicu66 >/dev/null
+          cd /app
+          P=/sdk/bin/linux/PkgTool.Core
+          CID=IV0000-MAXH00001_00-MAXHOME000000001
+          S=sce_sys/param.sfo
+          "$P" sfo_new "$S"
+          num(){ "$P" sfo_setentry "$S" "$1" --type Integer --maxsize 4 --value "$2"; }
+          str(){ "$P" sfo_setentry "$S" "$1" --type Utf8 --maxsize "$2" --value "$3"; }
+          num APP_TYPE 1; num ATTRIBUTE 0; num DOWNLOAD_DATA_SIZE 0; num SYSTEM_VER 0
+          str APP_VER 8 01.00; str VERSION 8 01.00; str CATEGORY 4 gd
+          str CONTENT_ID 48 "$CID"; str TITLE 128 'MAX HOME'; str TITLE_ID 12 MAXH00001
+          files='eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.png'
+          for m in sce_module/*.prx; do [ ! -f "$m" ] || files="$files $m"; done
+          /sdk/bin/linux/create-gp4 -out pkg.gp4 --content-id="$CID" --files "$files"
+          "$P" pkg_build pkg.gp4 /out
+          END_SH
+          docker run --rm -v "$SDK:/sdk:ro" -v "$PWD:/app" -v "$GITHUB_WORKSPACE/dist:/out" ubuntu:20.04 bash /app/package.sh
+          find "$GITHUB_WORKSPACE/dist" -name '*.pkg' -size +0c -print | grep -q .
+      - name: Disponibilizar PKG
+        uses: actions/upload-artifact@v4
+        with:
+          name: MAX-HOME-PS4
+          path: dist/*.pkg
+          if-no-files-found: error
